@@ -6,10 +6,14 @@
   <key>Label</key>
   <string>com.local.cdp-auto-allow</string>
 
+  <!-- open -W 通过 Launch Services 启动 app，app 获得完整 GUI session context -->
+  <!-- Accessibility TCC 检查 bundle ID com.local.CDPAutoAllow，不依赖 launchd 的 responsible process -->
+  <!-- -W 让 open 等待 app 退出；KeepAlive 保证 app 退出后自动重启 -->
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/osascript</string>
-    <string>__ROOT_DIR__/scripts/cdp-auto-allow.scpt</string>
+    <string>/usr/bin/open</string>
+    <string>-W</string>
+    <string>__APP_DIR__</string>
   </array>
 
   <key>RunAtLoad</key>
@@ -19,9 +23,9 @@
   <true/>
 
   <key>StandardOutPath</key>
-  <string>/tmp/cdp-auto-allow.out.log</string>
+  <string>/tmp/cdp-auto-allow.debug.log</string>
 
   <key>StandardErrorPath</key>
-  <string>/tmp/cdp-auto-allow.err.log</string>
+  <string>/tmp/cdp-auto-allow.debug.log</string>
 </dict>
 </plist>

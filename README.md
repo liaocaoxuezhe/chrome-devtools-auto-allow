@@ -45,9 +45,13 @@ chmod +x scripts/install.sh scripts/uninstall.sh
 1. 打开 `System Settings`。
 2. 进入 `Privacy & Security > Accessibility`。
 3. 添加或启用 `CDP Auto Allow.app`。
-4. 如果列表里没有出现，点击 `+`，选择项目目录里生成的 `CDP Auto Allow.app`。
+4. 如果列表里没有出现，点击 `+`，按 `Cmd+Shift+G`，粘贴安装脚本输出的 app 路径。
 
-安装脚本会打印准确的 app 路径。
+> 为什么授权 `CDP Auto Allow.app` 而不是 `/usr/bin/osascript`？
+>
+> 裸 `osascript` 是 Apple 签名的系统二进制，没有 Team ID。每次 macOS 更新重签后，TCC.db 里 `com.apple.osascript` 的条目就会失效，需要重新授权。
+>
+> `CDP Auto Allow.app` 是项目自带的 .app bundle，Bundle ID 是 `com.local.CDPAutoAllow`，**macOS 更新不会动它**。你给它授权一次，TCC.db 里的条目会一直生效。
 
 ## 验证
 
@@ -60,7 +64,7 @@ launchctl list com.local.cdp-auto-allow
 查看日志：
 
 ```bash
-tail -f /tmp/cdp-auto-allow.out.log /tmp/cdp-auto-allow.err.log
+tail -f /tmp/cdp-auto-allow.debug.log
 ```
 
 手动 dry-run：

@@ -3,10 +3,10 @@
 set -u
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-SCPT="$ROOT_DIR/scripts/cdp-auto-allow.scpt"
+APP_DIR="$ROOT_DIR/CDP Auto Allow.app"
+APP_BIN="$APP_DIR/Contents/MacOS/applet"
 PLIST="$HOME/Library/LaunchAgents/com.local.cdp-auto-allow.plist"
 DEBUG_LOG="/tmp/cdp-auto-allow.debug.log"
-ERR_LOG="/tmp/cdp-auto-allow.err.log"
 
 bold() { printf '\033[1m%s\033[0m\n' "$1"; }
 ok()   { printf '  \033[32m✓\033[0m %s\n' "$1"; }
@@ -33,7 +33,32 @@ else
 fi
 
 echo
-bold "2. Chrome 进程"
+bold "2. App bundle"
+if [[ -d "$APP_DIR" ]]; then
+  APP_BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_DIR/Contents/Info.plist" 2>/dev/null || echo "?")
+  APP_LSBG=$(/usr/libexec/PlistBuddy -c "Print :LSBackgroundOnly" "$APP_DIR/Contents/Info.plist" 2>/dev/null || echo "missing")
+  APP_SIG=$(codesign -dv "$APP_DIR" 2>&1 | awk -F= '/^Signature=/{print $2; exit}')
+  if [[ "$APP_BUNDLE_ID" == "com.local.CDPAutoAllow" ]]; then
+    ok "Bundle ID: $APP_BUNDLE_ID"
+  else
+    bad "Bundle ID 异常: $APP_BUNDLE_ID（应为 com.local.CDPAutoAllow）"
+  fi
+  if [[ "$APP_LSBG" == "true" ]]; then
+    ok "LSBackgroundOnly=true（不会弹窗抢焦点）"
+  else
+    warn "LSBackgroundOnly=${APP_LSBG}（推荐 true）"
+  fi
+  if [[ "$APP_SIG" == "adhoc" ]]; then
+    ok "签名: adhoc（LaunchAgent 跑这个 binary 即可）"
+  else
+    warn "签名: ${APP_SIG:-none}"
+  fi
+else
+  bad "缺少 $APP_DIR，跑 scripts/install.sh 重建"
+fi
+
+echo
+bold "3. Chrome 进程"
 if pgrep -f "/Google Chrome.app/Contents/MacOS/Google Chrome" >/dev/null; then
   ok "Google Chrome 在运行"
 else
@@ -41,9 +66,11 @@ else
 fi
 
 echo
-bold "3. /usr/bin/osascript 的 Accessibility 权限"
+bold "4. Accessibility 权限"
 
-# 先测试 Chrome 未激活时
+# 直接用 osascript 测 AX 状态。这是"当前 Terminal 上下文"的指示器，
+# 不是 LaunchAgent 的——LaunchAgent 的权限是单独授予 CDP Auto Allow.app 的。
+# 但如果这里都不通过，Accessibility 整体环境肯定有问题。
 deactivate_result=$(/usr/bin/osascript <<'EOF' 2>&1
 tell application "System Events"
   try
@@ -63,7 +90,6 @@ end tell
 EOF
 )
 
-# 再激活 Chrome 后测试
 activate_result=$(/usr/bin/osascript <<'EOF' 2>&1
 tell application "Google Chrome" to activate
 delay 0.5
@@ -78,7 +104,7 @@ tell application "System Events"
       return "count:" & n
     end tell
   on error e
-    return "outer:" & e
+    return "outer:" & e  & " | hint: 给当前 Terminal / osascript 授权辅助功能后可读"
   end try
 end tell
 EOF
@@ -86,7 +112,7 @@ EOF
 
 case "$deactivate_result" in
   count:0)
-    warn "Chrome 未激活时 count=0（正常现象，脚本会自动激活后重试）"
+    warn "Chrome 未激活时 count=0（脚本会自动激活后重试）"
     ;;
   count:*)
     ok "Chrome 未激活时也能读到 ${deactivate_result#count:} 个窗口"
@@ -95,38 +121,39 @@ case "$deactivate_result" in
     warn "Chrome 不在运行，没法测权限"
     ;;
   *)
-    bad "调用 System Events 失败: $deactivate_result"
+    bad "Terminal 的 osascript 调 System Events 失败: $deactivate_result"
     ;;
 esac
 
 case "$activate_result" in
   count:0)
-    bad "激活 Chrome 后仍 count=0 → 没有 Accessibility 权限"
-    bad "  → 请到 System Settings > Privacy & Security > Accessibility"
-    bad "  → 添加并启用 /usr/bin/osascript（点 +，按 Cmd+Shift+G 输入 /usr/bin/osascript）"
+    bad "激活 Chrome 后仍 count=0 → 当前 Terminal 没有 Accessibility 权限"
     ;;
   count:*)
-    ok "激活 Chrome 后能读到 ${activate_result#count:} 个窗口 → 权限 OK"
+    ok "激活 Chrome 后能读到 ${activate_result#count:} 个窗口"
     ;;
   *)
-    bad "激活后调用 System Events 失败: $activate_result"
+    bad "激活后调 System Events 失败: $activate_result"
     ;;
 esac
 
 echo
-bold "4. 当前最新日志（debug.log）"
+bold "5. CDP Auto Allow.app 的 Accessibility 授权（LaunchAgent 实际身份）"
+echo "  LaunchAgent 跑的是 $APP_BIN"
+echo "  它的 TCC 身份是 com.local.CDPAutoAllow（不是你 Terminal 的 osascript）"
+echo "  请到 System Settings > Privacy & Security > Accessibility 确认："
+echo "    1) 'CDP Auto Allow' 在列表里"
+echo "    2) 它的开关是 ON"
+echo "  如果不在：点 +, Cmd+Shift+G 粘贴:"
+echo "    $APP_DIR"
+echo
+
+echo
+bold "6. 当前最新日志（debug.log）"
 if [[ -s "$DEBUG_LOG" ]]; then
   tail -n 15 "$DEBUG_LOG" | sed 's/^/  /'
 else
   warn "$DEBUG_LOG 为空（脚本要么没跑，要么权限被拒后 do shell script 也写不进）"
-fi
-
-echo
-bold "5. err.log"
-if [[ -s "$ERR_LOG" ]]; then
-  tail -n 5 "$ERR_LOG" | sed 's/^/  /'
-else
-  ok "err.log 为空（没有 -1728 之类错误）"
 fi
 
 echo

@@ -6,6 +6,9 @@ property confirmationTerms : {"wants full control", "debug it", "saved data", "c
 property debugLogPath : "/tmp/cdp-auto-allow.debug.log"
 property lastApprovalTime : 0
 property minApprovalInterval : 3
+property pollInterval : 0.4
+property dryRun : false
+property didInit : false
 
 on debugLog(msg)
 	try
@@ -13,20 +16,43 @@ on debugLog(msg)
 	end try
 end debugLog
 
-on run argv
-	set pollInterval to 0.4
-	set dryRun to false
-	if (count of argv) > 0 then
-		repeat with arg in argv
-			if (arg as text) is "--dry-run" then set dryRun to true
-			if (arg as text) starts with "--interval=" then
-				set pollInterval to text 12 thru -1 of (arg as text) as number
-			end if
-		end repeat
-	end if
-
+-- 参数解析（on run / on idle 都会先调一次）
+on initFromArgv(argv)
+	if didInit then return
+	-- 当 applet 通过 open 启动时，argv 不是列表类型，count of argv 会抛错
+	-- 用 try 保护整个 argv 解析块，避免错误传播导致 on run 退出
+	try
+		if (count of argv) > 0 then
+			repeat with arg in argv
+				set argText to arg as text
+				if argText is "--dry-run" then set dryRun to true
+				if argText starts with "--interval=" then
+					set pollInterval to text 12 thru -1 of argText as number
+				end if
+			end repeat
+		end if
+	end try
+	set didInit to true
 	my debugLog("script started, interval=" & pollInterval & " dry=" & dryRun)
+	log "[launch-agent] script started, interval=" & pollInterval & " dry=" & dryRun
+end initFromArgv
 
+-- applet stay-open 模式：LaunchAgent 跑 .app 时由 applet runtime 周期性调用
+-- 返回值 = 下次调用的秒数（applet 会按这个间隔 idle）
+on idle
+	my initFromArgv({})
+	try
+		my scanChromiumBrowsers(dryRun)
+	on error errMsg number errNum
+		my debugLog("scan error " & errNum & ": " & errMsg)
+	end try
+	return pollInterval
+end idle
+
+-- 单次 / 命令行模式：`osascript scripts/cdp-auto-allow.scpt [--dry-run]`
+-- 保留 main loop（osascript 跑这个 handler 时会一直跑）
+on run argv
+	my initFromArgv(argv)
 	repeat
 		try
 			my scanChromiumBrowsers(dryRun)
@@ -139,8 +165,9 @@ on scanProcess(chromeProcess, processLabel, dryRun)
 					on error errMsg
 						my debugLog("Unnamed window check error: " & errMsg)
 					end try
-				else
-					my scanContainer(targetWindow, dryRun)
+				-- 注意：不对 AXStandardWindow 正文调用 scanContainer
+				-- 因为 textOfElement 递归会把 sheet 内容包含进来，
+				-- 导致误把正常 Chrome 窗口（含 CDP sheet）当成 CDP 弹窗本身
 				end if
 				try
 					set sheetList to every sheet of targetWindow
@@ -238,7 +265,8 @@ on clickAllowButton(rootElement)
 				set buttonText to my buttonLabel(rootElement)
 				ignoring case
 					repeat with buttonName in allowButtonNames
-						if buttonText contains (buttonName as text) then
+						-- 使用精确匹配（不用 contains），避免 "Bookmark" 匹配 "ok" 等误击
+						if (buttonText as text) is (buttonName as text) then
 							my debugLog("Clicking allow button: " & buttonText)
 							click rootElement
 							return true
