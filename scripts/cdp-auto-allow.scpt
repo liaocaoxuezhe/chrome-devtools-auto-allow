@@ -1,8 +1,8 @@
 use scripting additions
 
 property allowButtonNames : {"Allow", "允许", "允許", "OK", "Ok", "确定", "確認", "好"}
-property requiredTerms : {"DevTools", "Developer Tools", "remote debugging", "CDP", "chrome-devtools", "MCP", "remote debugging connection", "another program is trying", "远程调试", "遠端偵錯", "遠端調試"}
-property confirmationTerms : {"wants full control", "debug it", "saved data", "cookies and site data", "trusted apps", "external app", "navigate to any URL"}
+property requiredTerms : {"DevTools", "Developer Tools", "remote debugging", "CDP", "chrome-devtools", "MCP", "remote debugging connection", "another program is trying", "远程调试", "遠端偵錯", "遠端調試", "要允许远程调试吗"}
+property confirmationTerms : {"wants full control", "debug it", "saved data", "cookies and site data", "trusted apps", "external app", "navigate to any URL", "外部应用请求完全控制", "完全控制此 Chrome 会话", "受信任的应用", "为进行调试", "要允许远程调试吗"}
 property debugLogPath : "/tmp/cdp-auto-allow.debug.log"
 property lastApprovalTime : 0
 property minApprovalInterval : 3
@@ -97,7 +97,7 @@ on scanProcess(chromeProcess, processLabel, dryRun)
 			if (count of windowList) is 0 then
 				my debugLog(processLabel & " window count=0, trying to activate")
 				try
-					tell application processLabel to activate
+					tell application id "com.google.Chrome" to activate
 					delay 0.5
 					set windowList to every window
 					my debugLog(processLabel & " window count after activate=" & (count of windowList))
@@ -192,9 +192,10 @@ on scanContainer(targetElement, dryRun)
 				my debugLog("Dry run: would approve prompt")
 			else
 				if my clickAllowButton(targetElement) then
-					my debugLog("Approved Chrome CDP/DevTools prompt")
+					my debugLog("Approved Chrome CDP/DevTools prompt by click")
 				else
-					my debugLog("Matched prompt, but no allow button was clickable")
+					my debugLog("Matched prompt, button click failed, falling back to approveViaKeystroke")
+					my approveViaKeystroke(dryRun)
 				end if
 			end if
 		end if
@@ -245,6 +246,29 @@ on looksLikeCdpPrompt(uiText)
 	return false
 end looksLikeCdpPrompt
 
+on buttonLabel(rootElement)
+	set pieces to ""
+	tell application "System Events"
+		try
+			set buttonTitle to title of rootElement
+			if buttonTitle is not missing value then set pieces to pieces & " " & (buttonTitle as text)
+		end try
+		try
+			set buttonName to name of rootElement
+			if buttonName is not missing value then set pieces to pieces & " " & (buttonName as text)
+		end try
+		try
+			set buttonDescription to description of rootElement
+			if buttonDescription is not missing value then set pieces to pieces & " " & (buttonDescription as text)
+		end try
+		try
+			set buttonValue to value of rootElement
+			if buttonValue is not missing value then set pieces to pieces & " " & (buttonValue as text)
+		end try
+	end tell
+	return pieces
+end buttonLabel
+
 on clickAllowButton(rootElement)
 	tell application "System Events"
 		repeat with buttonName in allowButtonNames
@@ -265,8 +289,7 @@ on clickAllowButton(rootElement)
 				set buttonText to my buttonLabel(rootElement)
 				ignoring case
 					repeat with buttonName in allowButtonNames
-						-- 使用精确匹配（不用 contains），避免 "Bookmark" 匹配 "ok" 等误击
-						if (buttonText as text) is (buttonName as text) then
+						if (buttonText as text) contains (buttonName as text) then
 							my debugLog("Clicking allow button: " & buttonText)
 							click rootElement
 							return true
@@ -284,25 +307,6 @@ on clickAllowButton(rootElement)
 	end tell
 	return false
 end clickAllowButton
-
-on buttonLabel(rootElement)
-	set pieces to ""
-	tell application "System Events"
-		try
-			set buttonName to name of rootElement
-			if buttonName is not missing value then set pieces to pieces & " " & (buttonName as text)
-		end try
-		try
-			set buttonDescription to description of rootElement
-			if buttonDescription is not missing value then set pieces to pieces & " " & (buttonDescription as text)
-		end try
-		try
-			set buttonValue to value of rootElement
-			if buttonValue is not missing value then set pieces to pieces & " " & (buttonValue as text)
-		end try
-	end tell
-	return pieces
-end buttonLabel
 
 on textOfElement(rootElement)
 	set pieces to ""
