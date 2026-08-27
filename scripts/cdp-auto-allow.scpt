@@ -93,18 +93,7 @@ on scanProcess(chromeProcess, processLabel, dryRun)
 			end try
 			my debugLog(processLabel & " window count=" & (count of windowList))
 
-			-- Chrome 未激活时 Accessibility 可能看不到窗口，尝试激活后重扫
-			if (count of windowList) is 0 then
-				my debugLog(processLabel & " window count=0, trying to activate")
-				try
-					tell application id "com.google.Chrome" to activate
-					delay 0.5
-					set windowList to every window
-					my debugLog(processLabel & " window count after activate=" & (count of windowList))
-				on error errMsg
-					my debugLog(processLabel & " activate failed: " & errMsg)
-				end try
-			end if
+-- No aggressive activation when window count is 0
 
 			repeat with w in windowList
 				set targetWindow to contents of w
