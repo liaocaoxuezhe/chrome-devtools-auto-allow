@@ -1,8 +1,9 @@
 use scripting additions
 
-property allowButtonNames : {"Allow", "允许", "允許", "OK", "Ok", "确定", "確認", "好"}
-property requiredTerms : {"DevTools", "Developer Tools", "remote debugging", "CDP", "chrome-devtools", "MCP", "remote debugging connection", "another program is trying", "远程调试", "遠端偵錯", "遠端調試"}
-property confirmationTerms : {"wants full control", "debug it", "saved data", "cookies and site data", "trusted apps", "external app", "navigate to any URL"}
+property allowButtonNames : {"Allow", "允许", "允許"}
+property requiredTerms : {"DevTools", "Developer Tools", "remote debugging", "CDP", "chrome-devtools", "MCP", "remote debugging connection", "another program is trying", "远程调试", "遠端偵錯", "遠端調試", "要允许远程调试吗"}
+property cdpDialogTitles : {"要允许远程调试吗？", "要允许远程调试吗", "Allow remote debugging?", "Allow remote debugging"}
+property confirmationTerms : {"wants full control", "debug it", "saved data", "cookies and site data", "trusted apps", "external app", "navigate to any URL", "外部应用请求完全控制", "完全控制此 Chrome 会话", "受信任的应用", "为进行调试", "要允许远程调试吗"}
 property debugLogPath : "/tmp/cdp-auto-allow.debug.log"
 property lastApprovalTime : 0
 property minApprovalInterval : 3
@@ -93,18 +94,7 @@ on scanProcess(chromeProcess, processLabel, dryRun)
 			end try
 			my debugLog(processLabel & " window count=" & (count of windowList))
 
-			-- Chrome 未激活时 Accessibility 可能看不到窗口，尝试激活后重扫
-			if (count of windowList) is 0 then
-				my debugLog(processLabel & " window count=0, trying to activate")
-				try
-					tell application processLabel to activate
-					delay 0.5
-					set windowList to every window
-					my debugLog(processLabel & " window count after activate=" & (count of windowList))
-				on error errMsg
-					my debugLog(processLabel & " activate failed: " & errMsg)
-				end try
-			end if
+-- No aggressive activation when window count is 0
 
 			repeat with w in windowList
 				set targetWindow to contents of w
@@ -185,21 +175,50 @@ end scanProcess
 
 on scanContainer(targetElement, dryRun)
 	tell application "System Events"
-		set uiText to my textOfElement(targetElement)
-		if my looksLikeCdpPrompt(uiText) then
-			my debugLog("Matched Chrome CDP/DevTools prompt: " & my clipText(uiText))
+		-- 最精准：先检查弹窗标题是否为已知 CDP 远程调试确认标题
+		set sheetTitle to ""
+		try
+			set sheetTitle to name of targetElement as text
+		end try
+		try
+			if sheetTitle is "" then set sheetTitle to title of targetElement as text
+		end try
+
+		set isCdpDialog to my isCdpDialogTitle(sheetTitle)
+		if not isCdpDialog then
+			-- 回退：文本匹配（更严格，必须同时命中核心词）
+			set uiText to my textOfElement(targetElement)
+			if my looksLikeCdpPrompt(uiText) then
+				set isCdpDialog to true
+				my debugLog("Matched CDP prompt by text fallback: " & my clipText(uiText))
+			end if
+		else
+			my debugLog("Matched CDP dialog by title: " & sheetTitle)
+		end if
+
+		if isCdpDialog then
 			if dryRun then
 				my debugLog("Dry run: would approve prompt")
 			else
 				if my clickAllowButton(targetElement) then
-					my debugLog("Approved Chrome CDP/DevTools prompt")
+					my debugLog("Approved Chrome CDP/DevTools prompt by click")
 				else
-					my debugLog("Matched prompt, but no allow button was clickable")
+					my debugLog("Matched CDP dialog but allow button not found — skipping (no keystroke fallback to avoid misclick)")
 				end if
 			end if
 		end if
 	end tell
 end scanContainer
+
+on isCdpDialogTitle(sheetTitle)
+	if sheetTitle is "" then return false
+	ignoring case
+		repeat with t in cdpDialogTitles
+			if sheetTitle is (t as text) then return true
+		end repeat
+	end ignoring
+	return false
+end isCdpDialogTitle
 
 on approveViaKeystroke(dryRun)
 	set currentTime to (do shell script "date +%s") as number
@@ -245,6 +264,29 @@ on looksLikeCdpPrompt(uiText)
 	return false
 end looksLikeCdpPrompt
 
+on buttonLabel(rootElement)
+	set pieces to ""
+	tell application "System Events"
+		try
+			set buttonTitle to title of rootElement
+			if buttonTitle is not missing value then set pieces to pieces & " " & (buttonTitle as text)
+		end try
+		try
+			set buttonName to name of rootElement
+			if buttonName is not missing value then set pieces to pieces & " " & (buttonName as text)
+		end try
+		try
+			set buttonDescription to description of rootElement
+			if buttonDescription is not missing value then set pieces to pieces & " " & (buttonDescription as text)
+		end try
+		try
+			set buttonValue to value of rootElement
+			if buttonValue is not missing value then set pieces to pieces & " " & (buttonValue as text)
+		end try
+	end tell
+	return pieces
+end buttonLabel
+
 on clickAllowButton(rootElement)
 	tell application "System Events"
 		repeat with buttonName in allowButtonNames
@@ -262,11 +304,11 @@ on clickAllowButton(rootElement)
 				set isButton to roleText contains "button"
 			end ignoring
 			if isButton then
-				set buttonText to my buttonLabel(rootElement)
+				set buttonText to my trimText(my buttonLabel(rootElement))
 				ignoring case
 					repeat with buttonName in allowButtonNames
-						-- 使用精确匹配（不用 contains），避免 "Bookmark" 匹配 "ok" 等误击
-						if (buttonText as text) is (buttonName as text) then
+						-- 精确匹配（去掉首尾空格后相等），避免 "Bookmark" 等误击
+						if buttonText is (buttonName as text) then
 							my debugLog("Clicking allow button: " & buttonText)
 							click rootElement
 							return true
@@ -284,25 +326,6 @@ on clickAllowButton(rootElement)
 	end tell
 	return false
 end clickAllowButton
-
-on buttonLabel(rootElement)
-	set pieces to ""
-	tell application "System Events"
-		try
-			set buttonName to name of rootElement
-			if buttonName is not missing value then set pieces to pieces & " " & (buttonName as text)
-		end try
-		try
-			set buttonDescription to description of rootElement
-			if buttonDescription is not missing value then set pieces to pieces & " " & (buttonDescription as text)
-		end try
-		try
-			set buttonValue to value of rootElement
-			if buttonValue is not missing value then set pieces to pieces & " " & (buttonValue as text)
-		end try
-	end tell
-	return pieces
-end buttonLabel
 
 on textOfElement(rootElement)
 	set pieces to ""
@@ -327,6 +350,24 @@ on textOfElement(rootElement)
 	end tell
 	return pieces
 end textOfElement
+
+on trimText(inputText)
+	set s to inputText as text
+	-- 去掉首尾空白
+	considering white space
+		repeat while s starts with " " or s starts with "	" or s starts with "
+"
+			set s to text 2 thru -1 of s
+			if length of s is 0 then exit repeat
+		end repeat
+		repeat while s ends with " " or s ends with "	" or s ends with "
+"
+			if length of s is 0 then exit repeat
+			set s to text 1 thru -2 of s
+		end repeat
+	end considering
+	return s
+end trimText
 
 on clipText(inputText)
 	if (length of inputText) > 500 then return text 1 thru 500 of inputText
